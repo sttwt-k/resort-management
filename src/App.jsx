@@ -1,3 +1,4 @@
+import { StaffRooms } from './components/StaffRooms';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { auth, db, storage, appId, ownerUid, ownerEmail } from './lib/firebase';
 import { signInAnonymously, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
@@ -231,7 +232,6 @@ export default function App() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [exportOptions, setExportOptions] = useState({ income: true, expense: true, consumable: true });
   // Housekeeping
-  const [isHousekeepingViewOpen, setIsHousekeepingViewOpen] = useState(false);
   const [isCleaningRecordOpen, setIsCleaningRecordOpen] = useState(false);
   const [cleaningTargetRoomId, setCleaningTargetRoomId] = useState(null);
   const [cleaningUsageMap, setCleaningUsageMap] = useState({});
@@ -594,20 +594,6 @@ export default function App() {
              setIsStaffBookingModalOpen(true);
              return;
           }
-          if (status === 'available' || status === 'checked-out') {
-              if (selectedStaffRooms.includes(room.id)) {
-                  setSelectedStaffRooms(prev => prev.filter(id => id !== room.id));
-              } else {
-                  setSelectedStaffRooms(prev => [...prev, room.id]);
-              }
-          }
-          if (status === 'occupied' || status === 'temporary') {
-              if (selectedStaffRooms.includes(room.id)) {
-                  setSelectedStaffRooms(prev => prev.filter(id => id !== room.id));
-              } else {
-                  setSelectedStaffRooms(prev => [...prev, room.id]);
-              }
-          }
           return;
       }
 
@@ -688,40 +674,36 @@ export default function App() {
       setIsStaffCheckInModalOpen(true);
   };
 
-  const handleStaffBulkAction = async (actionType) => {
-      if (selectedStaffRooms.length === 0) return;
-
-      if (actionType === 'checkin') {
-          startStaffCheckIn(selectedStaffRooms);
-      } else if (actionType === 'checkout') {
-          showConfirm({
-              title: 'รับคืนห้องพัก',
-              message: `ต้องการรับคืนห้องพักที่เลือก ${selectedStaffRooms.length} ห้องใช่ไหมครับ?\nกรุณาตรวจสอบการคืนกุญแจและเงินมัดจำก่อนดำเนินการ`,
-              confirmLabel: 'คืนห้อง',
-              variant: 'default',
-              onConfirm: async () => {
-                  try {
-                      if (useMockData) { showNotification('โหมดตัวอย่าง: คืนห้องสำเร็จ'); setSelectedStaffRooms([]); return; }
-                      const checkoutRooms = selectedStaffRooms.map(rId => {
-                          const { status, booking } = checkRoomStatus(rId, selectedDate, false);
-                          if (status !== 'occupied' && status !== 'temporary') return null;
-                          return { rId, booking };
-                      }).filter(Boolean);
-                      const changes = checkoutRooms.map(({ booking }) => bookingUpdate(booking.id, {
-                              status: 'checked-out', keyDepositReturned: true
-                      }));
-                      await commitBookingMutations(db, appId, changes);
-                      await Promise.all(checkoutRooms.map(({ rId }) =>
-                          updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', rId), { cleaningStatus: 'dirty' })));
-                      showNotification(`คืนห้อง ${checkoutRooms.length} ห้อง เรียบร้อยแล้ว`);
-                      setSelectedStaffRooms([]);
-                  } catch (e) {
-                      console.error(e);
-                      showNotification('เกิดข้อผิดพลาด', 'error');
-                  }
+  const checkoutStaffRooms = (roomIds) => {
+      if (roomIds.length === 0) return;
+      const names = rooms.filter(r => roomIds.includes(r.id)).map(r => r.name).join(', ');
+      showConfirm({
+          title: 'รับคืนห้องพัก',
+          message: `ต้องการรับคืนห้องพัก ${names} รวม ${roomIds.length} ห้องใช่ไหมครับ?\nกรุณาตรวจสอบการคืนกุญแจและเงินมัดจำก่อนดำเนินการ`,
+          confirmLabel: 'คืนห้อง',
+          variant: 'default',
+          onConfirm: async () => {
+              try {
+                  if (useMockData) { showNotification('โหมดตัวอย่าง: คืนห้องสำเร็จ'); setSelectedStaffRooms([]); return; }
+                  const checkoutRooms = roomIds.map(rId => {
+                      const { status, booking } = checkRoomStatus(rId, selectedDate, false);
+                      if (status !== 'occupied' && status !== 'temporary') return null;
+                      return { rId, booking };
+                  }).filter(Boolean);
+                  const changes = checkoutRooms.map(({ booking }) => bookingUpdate(booking.id, {
+                          status: 'checked-out', keyDepositReturned: true
+                  }));
+                  await commitBookingMutations(db, appId, changes);
+                  await Promise.all(checkoutRooms.map(({ rId }) =>
+                      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', rId), { cleaningStatus: 'dirty' })));
+                  showNotification(`คืนห้อง ${checkoutRooms.length} ห้อง เรียบร้อยแล้ว`);
+                  setSelectedStaffRooms([]);
+              } catch (e) {
+                  console.error(e);
+                  showNotification('เกิดข้อผิดพลาด', 'error');
               }
-          });
-      }
+          }
+      });
   };
 
   const confirmStaffCheckIn = async (isBookedRoom = false) => {
@@ -2103,7 +2085,7 @@ export default function App() {
   const currentBookingStatus = bookings.find(b => b.id === formData.id)?.status;
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-slate-100 text-slate-800 pb-28 md:pb-20 font-sans">
+    <div className="min-h-screen w-full overflow-x-hidden bg-slate-100 text-slate-800 pb-28 md:pb-20 font-sans" style={role === 'staff' ? { backgroundColor: '#f6f9f5' } : undefined}>
       <OfflineBanner useMockData={useMockData} />
       {notification && <div className={`fixed top-6 right-6 px-6 py-4 rounded-2xl shadow-xl z-[70] text-white font-medium flex items-center gap-2 animate-fade-in ${notification.type === 'error' ? 'bg-red-500' : 'bg-emerald-600'}`}>{notification.type === 'error' ? <AlertCircle size={20}/> : <CheckCircle size={20}/>} {notification.message}</div>}
       {isAdminLoginOpen && <LoginScreen onLogin={handleLogin} onClose={() => setIsAdminLoginOpen(false)} />}
@@ -2123,6 +2105,7 @@ export default function App() {
           </div>
           
           {role === 'staff' && <button onClick={() => setIsAdminLoginOpen(true)} className="order-last ml-auto flex shrink-0 items-center gap-2 rounded-xl bg-slate-800 px-3 py-2 text-sm font-bold text-white"><Lock size={16}/> Admin</button>}
+          {role === 'owner' && <>
           <div className="hidden md:flex items-center gap-3">
               {role === 'owner' && (
                   <div className="flex bg-slate-100/80 p-1 rounded-2xl gap-1">
@@ -2132,32 +2115,6 @@ export default function App() {
                     <button onClick={() => setCurrentView('expenses')} className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${currentView === 'expenses' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}><Wallet size={18} /> <span className="hidden md:inline">รายจ่าย</span></button>
                     <button onClick={() => setCurrentView('stock')} className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${currentView === 'stock' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}><Package size={18} /> <span className="hidden md:inline">สต๊อก</span></button>
                     <button onClick={() => setCurrentView('report')} className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all ${currentView === 'report' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}><BarChart2 size={18} /> <span className="hidden md:inline">รายงาน</span></button>
-                  </div>
-              )}
-              {role === 'staff' && (
-                  <div className="flex items-center gap-2">
-                      {(() => {
-                        const dirtyCount = rooms.filter(r => r.cleaningStatus === 'dirty').length;
-                        return (
-                          <button onClick={() => setIsHousekeepingViewOpen(true)} className={`relative px-3 py-2 rounded-xl font-bold text-sm flex items-center gap-1.5 transition-all ${dirtyCount > 0 ? 'bg-purple-100 text-purple-700 border border-purple-300 animate-pulse' : 'bg-white text-slate-500 border border-slate-200 hover:bg-slate-50'}`}>
-                            🧹 <span className="hidden sm:inline">แม่บ้าน</span>
-                            {dirtyCount > 0 && <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[10px] font-black rounded-full min-w-[18px] h-[18px] flex items-center justify-center">{dirtyCount}</span>}
-                          </button>
-                        );
-                      })()}
-                      {selectedStaffRooms.length > 0 ? (
-                          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 p-1.5 rounded-xl animate-fade-in shadow-sm">
-                              <span className="font-black text-emerald-700 px-2 text-sm">{selectedStaffRooms.length} ห้อง</span>
-                              <button onClick={() => handleStaffBulkAction('checkin')} className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-md hover:bg-emerald-700 active:scale-95 transition-all flex items-center gap-1 text-sm"><LogIn size={16}/> เช็คอิน</button>
-                              <button onClick={() => { if(selectedStaffRooms.length === 1){ const r = rooms.find(x => x.id === selectedStaffRooms[0]); if(r){ openTempModal(r); setSelectedStaffRooms([]); } } else showNotification('เลือก 1 ห้องสำหรับลูกค้าชั่วคราว', 'error'); }} className="bg-amber-500 text-white px-3 py-1.5 rounded-lg font-bold shadow-md hover:bg-amber-600 active:scale-95 transition-all flex items-center gap-1 text-sm"><Clock size={16}/> ชม.</button>
-                              <button onClick={() => handleStaffBulkAction('checkout')} className="bg-white border border-red-200 text-red-600 px-3 py-1.5 rounded-lg font-bold hover:bg-red-50 active:scale-95 transition-all flex items-center gap-1 text-sm"><LogOut size={16}/> คืนห้อง</button>
-                              <button onClick={() => setSelectedStaffRooms([])} className="p-1 text-slate-400 hover:text-slate-600 bg-white rounded-full shadow-sm"><X size={16}/></button>
-                          </div>
-                      ) : (
-                          <div className="bg-emerald-50 px-4 py-2 rounded-xl text-emerald-700 font-bold text-sm border border-emerald-100">
-                              โหมดใช้งานง่าย (Walk-in)
-                          </div>
-                      )}
                   </div>
               )}
               <div className="h-8 w-[1px] bg-slate-200 mx-2"></div>
@@ -2170,9 +2127,10 @@ export default function App() {
                 {isMobileMenuOpen ? <X size={22}/> : <Menu size={22}/>}
               </button>
           </div>
+          </>}
         </div>
 
-        {isMobileMenuOpen && (
+        {role === 'owner' && isMobileMenuOpen && (
             <div className="md:hidden absolute top-full left-0 w-full bg-white/95 backdrop-blur-lg border-t border-slate-100 shadow-xl py-4 px-6 flex flex-col gap-2 z-50 animate-fade-in">
                 <button onClick={() => {setCurrentView('dashboard'); setIsMobileMenuOpen(false);}} className={`p-4 rounded-xl text-lg font-bold flex items-center gap-3 ${currentView === 'dashboard' ? 'bg-emerald-50 text-emerald-600' : 'text-slate-500'}`}><Calendar size={24} /> หน้าหลัก</button>
                 {role === 'owner' && (
@@ -2186,37 +2144,22 @@ export default function App() {
                         <button onClick={() => {setIsRoomSettingsOpen(true); setIsMobileMenuOpen(false);}} className="p-4 rounded-xl text-lg font-bold flex items-center gap-3 text-slate-500"><Settings size={24}/> ตั้งค่า</button>
                     </>
                 )}
-                {role === 'staff' && (
-                  <button onClick={() => { setIsHousekeepingViewOpen(true); setIsMobileMenuOpen(false); }} className="p-4 rounded-xl text-lg font-bold flex items-center gap-3 text-purple-700 bg-purple-50">
-                    🧹 แม่บ้าน
-                    {rooms.filter(r => r.cleaningStatus === 'dirty').length > 0 && (
-                      <span className="ml-auto bg-red-500 text-white text-xs font-black rounded-full px-2 py-0.5">{rooms.filter(r => r.cleaningStatus === 'dirty').length} ห้อง</span>
-                    )}
-                  </button>
-                )}
                 <button onClick={handleLogout} className="p-4 rounded-xl text-lg font-bold flex items-center gap-3 text-red-500 bg-red-50"><LogOut size={24}/> ออกจากระบบ</button>
             </div>
         )}
       </header>
 
-      {/* แถบปุ่มลอยกลางจอด้านล่าง (มือถือ) — แสดงเมื่อเลือกห้องในโหมดพนักงาน */}
-      {role === 'staff' && selectedStaffRooms.length > 0 && (
-          <div className="md:hidden fixed inset-x-0 bottom-0 z-[60] flex justify-center px-3 pointer-events-none" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}>
-              <div className="pointer-events-auto flex items-center gap-2 bg-white/95 backdrop-blur-md border border-emerald-100 rounded-2xl shadow-2xl shadow-emerald-900/10 px-2.5 py-2 animate-fade-in max-w-full">
-                  <span className="flex-shrink-0 flex flex-col items-center leading-none text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-xl px-2 py-1.5">
-                      <span className="font-black text-lg">{selectedStaffRooms.length}</span>
-                      <span className="text-[10px] font-bold">ห้อง</span>
-                  </span>
-                  <button onClick={() => handleStaffBulkAction('checkin')} className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 text-white px-3 py-2 rounded-xl font-bold shadow-md hover:bg-emerald-700 active:scale-95 transition-all whitespace-nowrap"><LogIn size={18}/> <span className="text-xs">เช็คอิน</span></button>
-                  <button onClick={() => { if(selectedStaffRooms.length === 1){ const r = rooms.find(x => x.id === selectedStaffRooms[0]); if(r){ openTempModal(r); setSelectedStaffRooms([]); } } else showNotification('เลือก 1 ห้องสำหรับลูกค้าชั่วคราว', 'error'); }} className="flex flex-col items-center justify-center gap-0.5 bg-amber-500 text-white px-3 py-2 rounded-xl font-bold shadow-md hover:bg-amber-600 active:scale-95 transition-all whitespace-nowrap"><Clock size={18}/> <span className="text-xs">ชั่วคราว</span></button>
-                  <button onClick={() => handleStaffBulkAction('checkout')} className="flex flex-col items-center justify-center gap-0.5 bg-white border border-red-200 text-red-600 px-3 py-2 rounded-xl font-bold hover:bg-red-50 active:scale-95 transition-all whitespace-nowrap"><LogOut size={18}/> <span className="text-xs">คืนห้อง</span></button>
-                  <button onClick={() => setSelectedStaffRooms([])} className="flex-shrink-0 w-9 h-9 text-slate-400 hover:text-slate-600 bg-slate-50 rounded-full shadow-sm flex items-center justify-center active:scale-95 transition-all"><X size={18}/></button>
-              </div>
-          </div>
+      {role === 'staff' && (
+        <StaffRooms rooms={rooms} bookings={bookings} ready={bookingsReady}
+          date={selectedDate} today={todayInThailand()} setDate={setSelectedDate} lookup={checkRoomStatus}
+          checkIn={startStaffCheckIn} checkOut={checkoutStaffRooms} booked={handleRoomClick}
+          hourly={openTempModal} clean={openCleaningRecord}
+          supplies={consumables.length ? openUseConsumableModal : null}
+          admin={() => setIsAdminLoginOpen(true)} logout={handleLogout}/>
       )}
 
       <div className="container mx-auto p-3 md:p-6">
-        {currentView === 'dashboard' && (
+        {role === 'owner' && currentView === 'dashboard' && (
           <div className="space-y-6 animate-fade-in relative">
               {role === 'owner' && (
                 <div className="bg-white rounded-2xl border border-emerald-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -2229,21 +2172,6 @@ export default function App() {
                     <button type="button" onClick={openLineGroup} className="rounded-xl bg-[#06C755] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#05b54d]">เชื่อมกลุ่ม / ส่งสรุป</button>
                   </div>
                 </div>
-              )}
-              {role === 'staff' && (
-                <section className="bg-white rounded-2xl border border-emerald-200 p-4 md:p-5 shadow-sm" aria-label="ห้องพร้อมรับลูกค้า">
-                  <p className="text-sm font-bold text-slate-600">ห้องพร้อมรับลูกค้า · {formatThaiDate(selectedDate, 'full')}</p>
-                  <p className="text-3xl font-black text-emerald-700 mt-1">{dashboardStats.available} ห้อง</p>
-                  <div className="flex flex-wrap gap-2 mt-3">
-                    {dashboardStats.readyRooms.map(room => (
-                      <button key={room.id} type="button" onClick={() => startStaffCheckIn([room.id])} className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-100">
-                        {room.name} · รับ walk-in
-                      </button>
-                    ))}
-                    {dashboardStats.available === 0 && <span className="text-sm text-slate-500">ไม่มีห้องพร้อมรับลูกค้าในวันที่เลือก</span>}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-3">กดชื่อห้องเพื่อกรอกข้อมูลและยืนยันเช็กอิน</p>
-                </section>
               )}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
                 <div className="bg-white p-5 md:p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col items-center justify-center relative overflow-hidden group hover:shadow-md transition-shadow">
@@ -2276,7 +2204,7 @@ export default function App() {
                {role === 'owner' && <button onClick={openLineReport} className="bg-[#06C755] text-white px-4 py-2.5 rounded-xl shadow-lg shadow-green-100 text-sm font-bold flex items-center justify-center gap-1 hover:bg-[#05b54d] transition-transform transform active:scale-95"><MessageSquare size={18}/><span className="hidden md:inline"> สรุปคัดลอก</span></button>}
             </div>
 
-            <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-6 ${role === 'staff' ? (selectedStaffRooms.length > 0 ? 'pb-32 md:pb-10' : 'pb-10') : ''}`}>
+            <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-6`}>
               {rooms.map((room) => {
                 const { status, booking } = checkRoomStatus(room.id, selectedDate, false);
                 let cardClass = "bg-white border-2 border-white hover:border-emerald-300 shadow-sm";
@@ -2296,12 +2224,6 @@ export default function App() {
                 if (status === 'occupied') { cardClass = "bg-blue-50 border-2 border-blue-200 shadow-sm"; statusColor = "bg-blue-200 text-blue-800"; statusLabel = "พัก"; icon = <User size={24} className="text-blue-500"/>; }
                 if (status === 'temporary') { cardClass = "bg-amber-50 border-2 border-amber-300 shadow-sm"; statusColor = "bg-amber-200 text-amber-800"; statusLabel = "ชั่วคราว"; icon = <Clock size={24} className="text-amber-500"/>; }
                 if (isOverstay) { cardClass = "bg-red-50 border-2 border-red-200 shadow-sm"; statusColor = "bg-red-200 text-red-800"; statusLabel = "เกิน"; icon = <AlertCircle size={24} className="text-red-500"/>; }
-                const isSelected = selectedStaffRooms.includes(room.id);
-                if (role === 'staff') {
-                    if (isSelected) {
-                        cardClass = "bg-emerald-50 border-2 border-emerald-500 ring-2 ring-emerald-200 transform scale-95 transition-all shadow-md";
-                    }
-                }
                 return (
                   <div key={room.id} onClick={() => handleRoomClick(room, status, booking, 'dashboard')} className={`relative p-4 md:p-6 rounded-3xl cursor-pointer transition-all min-h-[12rem] md:min-h-[14rem] flex flex-col group select-none ${cardClass}`}>
                     {/* ปุ่มชั่วคราว — เฉพาะ owner + ห้องว่าง */}
@@ -2312,12 +2234,7 @@ export default function App() {
                         >ชั่วคราว</button>
                     )}
                     <div className="relative w-full mb-2 flex items-start justify-between min-h-[32px]">
-                         {role === 'staff' && (
-                             <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center checkbox-wrapper z-10 flex-shrink-0 ${isSelected ? 'bg-emerald-500 border-emerald-500 selected' : 'bg-white border-slate-200'}`}>
-                                 {isSelected && <CheckSquare size={14} className="text-white"/>}
-                             </div>
-                         )}
-                         <span className={`font-extrabold text-lg md:text-2xl text-slate-800 whitespace-nowrap flex-shrink-0 ${role === 'staff' ? 'pl-3' : ''}`}>{room.name}</span>
+                         <span className={`font-extrabold text-lg md:text-2xl text-slate-800 whitespace-nowrap flex-shrink-0`}>{room.name}</span>
                          <div className={`px-2 py-1 rounded-lg text-[10px] md:text-xs font-black tracking-wider uppercase z-10 min-w-0 truncate ${statusColor}`}>{statusLabel}</div>
                      </div>
                     <div className="flex-1 flex flex-col items-center justify-center">
@@ -2347,11 +2264,6 @@ export default function App() {
                             )}
                             {booking?.checkInTimeStr && status === 'occupied' && (
                                 <p className="text-[10px] text-blue-400 font-bold">เข้า {booking.checkInTimeStr} น.</p>
-                            )}
-                            {role === 'staff' && status === 'occupied' && consumables.length > 0 && (
-                                <button onClick={(e) => { e.stopPropagation(); openUseConsumableModal(room.id); }} className="mt-1 text-[10px] bg-purple-100 text-purple-700 px-2 py-1 rounded-lg font-bold border border-purple-200 hover:bg-purple-200 flex items-center gap-1 mx-auto">
-                                    <Package size={10}/> ของใช้
-                                </button>
                             )}
                             {booking?.checkOutDate && (
                                 <p className="text-[10px] md:text-xs text-slate-500 font-bold bg-slate-100 px-2 py-1 rounded-md mt-1 border border-slate-200">
@@ -4267,44 +4179,6 @@ export default function App() {
         </div>
       </Modal>
 
-      {/* ─── Housekeeping Panel ─────────────────────────────────────────────────── */}
-      {isHousekeepingViewOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[70] flex items-end sm:items-center justify-center p-4" onClick={() => setIsHousekeepingViewOpen(false)}>
-          <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-md max-h-[85vh] flex flex-col animate-slide-up sm:animate-fade-in overflow-hidden" onClick={e => e.stopPropagation()}>
-            <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center shrink-0">
-              <div>
-                <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">🧹 แม่บ้าน</h2>
-                <p className="text-xs text-slate-400 mt-0.5">ห้องที่รอทำความสะอาด</p>
-              </div>
-              <button onClick={() => setIsHousekeepingViewOpen(false)} className="p-2 bg-slate-100 rounded-full hover:bg-slate-200 text-slate-500"><X size={20}/></button>
-            </div>
-            <div className="p-4 overflow-y-auto flex-1 space-y-2">
-              {rooms.filter(r => r.cleaningStatus === 'dirty').length === 0 ? (
-                <div className="text-center py-12">
-                  <div className="text-5xl mb-3">✨</div>
-                  <p className="font-bold text-slate-600 text-lg">ห้องสะอาดครบแล้ว!</p>
-                  <p className="text-sm text-slate-400 mt-1">ไม่มีห้องรอทำความสะอาด</p>
-                </div>
-              ) : (
-                rooms.filter(r => r.cleaningStatus === 'dirty').map(room => (
-                  <div key={room.id} className="flex items-center justify-between bg-purple-50 border border-purple-200 rounded-2xl px-4 py-3">
-                    <div>
-                      <p className="font-bold text-slate-800">{room.name}</p>
-                      <p className="text-xs text-purple-600 font-bold">รอทำความสะอาด</p>
-                    </div>
-                    <button
-                      onClick={() => { setIsHousekeepingViewOpen(false); openCleaningRecord(room.id); }}
-                      className="bg-purple-600 text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-purple-700 active:scale-95 transition-all shadow-sm shadow-purple-200"
-                    >
-                      เริ่มทำสะอาด
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ─── Cleaning Record Modal ───────────────────────────────────────────────── */}
       <Modal isOpen={isCleaningRecordOpen} onClose={() => setIsCleaningRecordOpen(false)}
